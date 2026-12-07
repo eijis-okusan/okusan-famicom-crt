@@ -38,6 +38,7 @@ class FamicomCore;
 - (void)triggerResetGlitch;
 - (void)triggerCartridgeBump;
 - (void)showStatusBannerText:(NSString *)text;
+- (void)triggerHeiseiVideoOsd;
 - (void)show3dModeBanner;
 - (void)showConnectorHud;
 - (void)toggleConnectorHudPinned;

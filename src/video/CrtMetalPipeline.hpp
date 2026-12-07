@@ -26,6 +26,7 @@ struct CrtUniforms {
     float       powerJitter;
     float       hdrHeadroom;
     float       hdrBoost;
+    float       tvInputOsd;  // 1.0 = render 1990s Heisei TV green "ビデオ" OSD inside CRT raster
 };
 
 /// Quad bounds and tint parameters for HUD / banner / 3D-shutter overlay draws.

@@ -22,6 +22,7 @@ struct CrtUniforms {
     float  powerJitter;
     float  hdrHeadroom; // 1.0 = SDR display/off; >1.0 = Extended Dynamic Range headroom
     float  hdrBoost;    // 0.0 = calibrated SDR parity; 1.0 = physical CRT ABL/peak boost
+    float  tvInputOsd;  // 1.0 = show 1990s Heisei TV yellow-green "ビデオ" OSD in top-left
 };
 
 struct OverlayUniforms {
@@ -992,7 +993,60 @@ fragment float4 displayX68k31kFragment(FullscreenOut in [[stage_in]],
 // ---------- Pass 1E: Heisei-Era CRT Television via RCA Composite Video Input ----------
 // Models a 1990s dark-tinted Japanese CRT television connected over RCA yellow composite video:
 // - Clean baseband NTSC Y/I/Q 3.58 MHz subcarrier bleed, cross-color & dot crawl without RF snow or ghosts
+// - Hardware-injected yellow-green "ビデオ" OSD in the top-left corner (RGB cathode drive, pre-scanline)
 // - Deeper black smoked glass, regulated flyback HV (0.011), refined convergence, and ~8800K TV balance
+
+inline bool sampleHeiseiOsdRawBit(int gx, int gy) {
+    if (gy < 0 || gy >= 14 || gx < 0 || gx >= 40) return false;
+    int ch = gx / 14;
+    int cx = gx - ch * 14;
+    if (ch < 0 || ch > 2 || cx >= 12) return false;
+
+    // 12x14 classic 1990s Japanese TV OSD character ROM bitmaps: ビ, デ, オ (bit 11 = left col)
+    constexpr uint16_t kGlyphs[3][14] = {
+        // ビ
+        { 0x005, 0x605, 0x605, 0x600, 0x600, 0x7FC, 0x7FC,
+          0x600, 0x600, 0x600, 0x600, 0x7FE, 0x3FE, 0x000 },
+        // デ
+        { 0x005, 0x7F5, 0x7F5, 0x000, 0x000, 0xFFE, 0xFFE,
+          0x060, 0x060, 0x060, 0x0C0, 0x180, 0x300, 0x000 },
+        // オ
+        { 0x000, 0x030, 0x030, 0x7FE, 0x7FE, 0x070, 0x0F0,
+          0x1B0, 0x330, 0x630, 0xC30, 0x0F0, 0x070, 0x000 }
+    };
+    return ((kGlyphs[ch][gy] >> (11 - cx)) & 1u) != 0u;
+}
+
+inline int sampleHeiseiVideoOsdState(float2 p) {
+    // Place comfortably inside top-left TV overscan safe margin (~19% width, ~7.6% height).
+    float2 local = (p - float2(18.0f, 15.0f)) / float2(1.25f, 1.30f);
+    if (local.x < -1.0f || local.x >= 41.0f || local.y < -1.0f || local.y >= 15.0f) return 0;
+
+    int gx = int(floor(local.x));
+    int gy = int(floor(local.y));
+    if (sampleHeiseiOsdRawBit(gx, gy)) return 2;
+
+    // Hardware OSD chips blank 1 dot around & behind each stroke so green text pops on bright video.
+    if (sampleHeiseiOsdRawBit(gx - 1, gy) || sampleHeiseiOsdRawBit(gx + 1, gy) ||
+        sampleHeiseiOsdRawBit(gx, gy - 1) || sampleHeiseiOsdRawBit(gx, gy + 1) ||
+        sampleHeiseiOsdRawBit(gx - 1, gy - 1)) {
+        return 1;
+    }
+    return 0;
+}
+
+inline float3 applyHeiseiVideoOsd(float3 linearVideo, float2 p, float osdFlag) {
+    if (osdFlag <= 0.5f) return linearVideo;
+    int state = sampleHeiseiVideoOsdState(p);
+    if (state == 2) {
+        // Iconic 1990s CRT TV yellow-green phosphor OSD (#76FF3B in linear CRT drive).
+        return float3(0.19f, 1.02f, 0.045f);
+    }
+    if (state == 1) {
+        return float3(0.006f, 0.009f, 0.006f);
+    }
+    return linearVideo;
+}
 
 fragment float4 displayCompositeFragment(FullscreenOut in [[stage_in]],
                                          texture2d<float> beamTex [[texture(0)]],
@@ -1014,21 +1068,42 @@ fragment float4 displayCompositeFragment(FullscreenOut in [[stage_in]],
         return float4(srgbToLinear(glass * 0.50f), 1.0f);
     }
 
-    const float3 kHeiseiConv = float3(-0.07f, 0.0f, 0.09f);
     float y = floor(geom.p.y);
     float fracY = fract(geom.p.y);
-    float3 rowA = sampleNtscScanline(origTex, geom.p, y, 0.0f, 0.90f, false, 0.0f, 0.14f, 0.96f,
-                                     kHeiseiConv, frameSeed, imgSz, texSz);
-    float3 rowB = sampleNtscScanline(origTex, geom.p, y + 1.0f, 0.0f, 0.90f, false, 0.0f, 0.14f, 0.96f,
-                                     kHeiseiConv, frameSeed, imgSz, texSz);
+    float3 rowA = float3(0.0f);
+    float3 rowB = float3(0.0f);
+    bool videoBlank = (u.rfStandbySnow > 0.5f);
+    if (!videoBlank) {
+        const float3 kHeiseiConv = float3(-0.07f, 0.0f, 0.09f);
+        rowA = sampleNtscScanline(origTex, geom.p, y, 0.0f, 0.90f, false, 0.0f, 0.14f, 0.96f,
+                                  kHeiseiConv, frameSeed, imgSz, texSz);
+        rowB = sampleNtscScanline(origTex, geom.p, y + 1.0f, 0.0f, 0.90f, false, 0.0f, 0.14f, 0.96f,
+                                  kHeiseiConv, frameSeed, imgSz, texSz);
+    } else {
+        beamLoad = 0.03f;
+    }
+
+    // Inject the TV's internal RGB OSD directly into the cathode drive (crisp, pre-scanline & pre-mask).
+    rowA = applyHeiseiVideoOsd(rowA, float2(geom.p.x, y), u.tvInputOsd);
+    rowB = applyHeiseiVideoOsd(rowB, float2(geom.p.x, y + 1.0f), u.tvInputOsd);
+
     float3 picture = mix(rowA, rowB, fracY);
     float3 rgb = synthesizeScanlines(rowA, rowB, fracY, geom.signal, fieldParity, loadExcess,
                                      geom.pixelRowsPerSrc, u.interlaced, geom.tvLineDeriv);
 
-    float2 q = floor(geom.p + 0.5f);
-    float3 previous = sampleLinearPixel(prevTex, q, imgSz, texSz, kSrcGamma);
-    rgb += max(previous - picture, 0.0f) * (kP22Decay * 0.85f);
-    rgb = applyGlassHalationCustom(origTex, rgb, geom.p, loadExcess, imgSz, texSz, 1.12f, 0.035f, 0.026f, 1.0f);
+    if (!videoBlank) {
+        float2 q = floor(geom.p + 0.5f);
+        float3 previous = sampleLinearPixel(prevTex, q, imgSz, texSz, kSrcGamma);
+        rgb += max(previous - picture, 0.0f) * (kP22Decay * 0.85f);
+        rgb = applyGlassHalationCustom(origTex, rgb, geom.p, loadExcess, imgSz, texSz, 1.12f, 0.035f, 0.026f, 1.0f);
+    } else {
+        rgb *= 1.12f;
+    }
+
+    // Subtle localized phosphor glow right around the glowing green OSD strokes.
+    if (u.tvInputOsd > 0.5f && sampleHeiseiVideoOsdState(geom.p) == 1) {
+        rgb += float3(0.012f, 0.065f, 0.004f);
+    }
 
     float viewWidth = (u.outputSize.x > 1.0f) ? u.outputSize.x : (1.0f / max(abs(dfdx(in.texCoord.x)), 0.0001f));
     float hdrFactor = max(clamp(u.hdrHeadroom, 1.0f, 3.5f) - 1.0f, 0.0f) * clamp(u.hdrBoost, 0.0f, 1.5f);

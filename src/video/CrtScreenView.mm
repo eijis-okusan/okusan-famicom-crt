@@ -58,6 +58,7 @@ NSString *firstDroppedRomPath(NSPasteboard *pasteboard) {
 
     BOOL _consolePowered;
     CFAbsoluteTime _powerSwitchTime;
+    CFAbsoluteTime _tvOsdShowTime;
     CFAbsoluteTime _transientTime;
     float _transientPeak;
     float _transientDecay;
@@ -95,6 +96,7 @@ NSString *firstDroppedRomPath(NSPasteboard *pasteboard) {
         _displayConfig = CrtDisplayConfig{};
         _consolePowered = YES;
         _powerSwitchTime = CFAbsoluteTimeGetCurrent() - 5.0;
+        _tvOsdShowTime = -1000.0;
         _transientTime = _powerSwitchTime;
         _transientPeak = 0.0f;
         _transientDecay = 28.0f;
@@ -137,9 +139,34 @@ NSString *firstDroppedRomPath(NSPasteboard *pasteboard) {
     }
 }
 
+- (BOOL)isHeiseiCompositeMode {
+    return !_displayConfig.rfMode && !_displayConfig.x68k31kMode && _displayConfig.compositeMode;
+}
+
+- (BOOL)isHeiseiVideoOsdVisible {
+    if (![self isHeiseiCompositeMode]) return NO;
+    const double elapsed = CFAbsoluteTimeGetCurrent() - _tvOsdShowTime;
+    return (elapsed >= 0.0 && elapsed < 3.8);
+}
+
+- (void)triggerHeiseiVideoOsd {
+    if (![self isHeiseiCompositeMode]) return;
+    _tvOsdShowTime = CFAbsoluteTimeGetCurrent();
+    [self requestRedraw];
+    __weak CrtScreenView *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(3.85 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [weakSelf requestRedraw];
+    });
+}
+
 - (void)setDisplayConfig:(CrtDisplayConfig)displayConfig {
+    const BOOL wasComposite = [self isHeiseiCompositeMode];
     _displayConfig = displayConfig;
     [self configureMetalLayerHdr];
+    if (!wasComposite && [self isHeiseiCompositeMode]) {
+        [self triggerHeiseiVideoOsd];
+    }
 }
 
 - (float)activeHdrHeadroom {
@@ -178,6 +205,9 @@ NSString *firstDroppedRomPath(NSPasteboard *pasteboard) {
 - (void)setConsolePowered:(BOOL)powered instant:(BOOL)instant {
     _consolePowered = powered;
     _powerSwitchTime = CFAbsoluteTimeGetCurrent() - (instant ? 5.0 : 0.0);
+    if (powered && [self isHeiseiCompositeMode]) {
+        [self triggerHeiseiVideoOsd];
+    }
     if (!powered && instant) {
         [self clearToBlack];
     } else {
@@ -508,10 +538,12 @@ NSString *firstDroppedRomPath(NSPasteboard *pasteboard) {
                                           outW:(float)outW
                                           outH:(float)outH
                                    cartPowered:(BOOL)cartPowered {
+    const float safeInW = (inputW > 1.0f) ? inputW : 256.0f;
+    const float safeInH = (inputH > 1.0f) ? inputH : 240.0f;
     crt_mtl::CrtUniforms u{};
-    u.origInputSize = simd_make_float2(inputW, inputH);
+    u.origInputSize = simd_make_float2(safeInW, safeInH);
     u.origTextureSize = simd_make_float2(512.0f, 256.0f);
-    u.prevInputSize = simd_make_float2(inputW, inputH);
+    u.prevInputSize = simd_make_float2(safeInW, safeInH);
     u.prevTextureSize = simd_make_float2(512.0f, 256.0f);
     u.outputSize = simd_make_float2(outW, outH);
     u.frameCount = _frameCounter;
@@ -523,9 +555,12 @@ NSString *firstDroppedRomPath(NSPasteboard *pasteboard) {
     u.rfSignal = _displayConfig.rfSignal;
     if (_displayConfig.rfMode) {
         [self computeRfStandby:&u.rfStandbySnow jitter:&u.powerJitter cartPowered:cartPowered];
+    } else if ([self isHeiseiCompositeMode] && (!cartPowered || !_consolePowered)) {
+        u.rfStandbySnow = 1.0f;
     }
     u.hdrHeadroom = [self activeHdrHeadroom];
     u.hdrBoost = _displayConfig.hdrEnabled ? 1.0f : 0.0f;
+    u.tvInputOsd = [self isHeiseiVideoOsdVisible] ? 1.0f : 0.0f;
     return u;
 }
 
@@ -559,7 +594,8 @@ NSString *firstDroppedRomPath(NSPasteboard *pasteboard) {
                        cartPowered:(BOOL)cartPowered
                     shutterOverlay:(BOOL)shutterOverlay
                       shutterPhase:(int)shutterPhase {
-    if (!_displayConfig.rfMode && (!cartPowered || !_consolePowered)) {
+    const BOOL showBlankCompositeOsd = [self isHeiseiVideoOsdVisible];
+    if (!_displayConfig.rfMode && !showBlankCompositeOsd && (!cartPowered || !_consolePowered)) {
         return;
     }
 
@@ -702,7 +738,9 @@ NSString *firstDroppedRomPath(NSPasteboard *pasteboard) {
     rpd.colorAttachments[0].texture = drawable.texture;
     rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
     rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
-    const BOOL crtOffBlack = !canDrawCrt || (!_displayConfig.rfMode && (!cartPowered || !_consolePowered));
+    const BOOL crtOffBlack = !canDrawCrt ||
+                             (!_displayConfig.rfMode && ![self isHeiseiVideoOsdVisible] &&
+                              (!cartPowered || !_consolePowered));
     rpd.colorAttachments[0].clearColor = crtOffBlack
                                              ? MTLClearColorMake(0.0, 0.0, 0.0, 1.0)
                                              : MTLClearColorMake(0.00031, 0.00046, 0.00062, 1.0);

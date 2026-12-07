@@ -241,6 +241,7 @@ static bool isSupportedRomOrBiosPath(NSString *path) {
 }
 - (void)selectCompositeMode:(id)sender {
     [self applyDisplayConfig:^(CrtDisplayConfig &c) { c.rfMode = false; c.monochrome = false; c.x68k31kMode = false; c.compositeMode = true; }];
+    [_screenView triggerHeiseiVideoOsd];
     [_screenView showStatusBannerText:app_l10n::tr(@"平成テレビ (ビデオ入力)", @"Heisei TV (Composite Video)")];
 }
 - (void)selectPresetRgbFlat:(id)sender {
@@ -253,6 +254,7 @@ static bool isSupportedRomOrBiosPath(NSString *path) {
 }
 - (void)selectPresetHeiseiComposite:(id)sender {
     [self applyDisplayConfig:^(CrtDisplayConfig &c) { c = CrtDisplayConfig::heiseiCompositePreset(c); }];
+    [_screenView triggerHeiseiVideoOsd];
     [_screenView showStatusBannerText:app_l10n::tr(@"プリセット: 平成テレビ (ビデオ入力)", @"Preset: Heisei TV (Composite)")];
 }
 - (void)selectPresetCz612d:(id)sender {
