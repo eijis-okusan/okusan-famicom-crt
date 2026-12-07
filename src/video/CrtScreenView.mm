@@ -140,7 +140,7 @@ NSString *firstDroppedRomPath(NSPasteboard *pasteboard) {
 }
 
 - (BOOL)isHeiseiCompositeMode {
-    return !_displayConfig.rfMode && !_displayConfig.x68k31kMode && _displayConfig.compositeMode;
+    return _displayConfig.isHeiseiComposite() ? YES : NO;
 }
 
 - (BOOL)isHeiseiVideoOsdVisible {
@@ -605,11 +605,13 @@ NSString *firstDroppedRomPath(NSPasteboard *pasteboard) {
                    static_cast<double>(safeW), static_cast<double>(safeH), 0.0, 1.0};
     [enc setViewport:vp];
 
-    id<MTLRenderPipelineState> pso = _displayConfig.x68k31kMode
-                                         ? _pipes.displayX68k31k
-                                         : (_displayConfig.compositeMode ? _pipes.displayComposite : _pipes.displayRgb);
-    if (_displayConfig.rfMode) {
-        pso = _displayConfig.monochrome ? _pipes.displayBw : _pipes.displayRf;
+    id<MTLRenderPipelineState> pso = _pipes.displayRgb;
+    switch (_displayConfig.displayMode()) {
+        case CrtDisplayMode::Rgb15k:          pso = _pipes.displayRgb;       break;
+        case CrtDisplayMode::ColorRf:         pso = _pipes.displayRf;        break;
+        case CrtDisplayMode::BwRf:            pso = _pipes.displayBw;        break;
+        case CrtDisplayMode::Cz612d31k:       pso = _pipes.displayX68k31k;   break;
+        case CrtDisplayMode::HeiseiComposite: pso = _pipes.displayComposite; break;
     }
     crt_mtl::CrtUniforms localU = u;
     localU.outputSize = simd_make_float2(static_cast<float>(safeW), static_cast<float>(safeH));

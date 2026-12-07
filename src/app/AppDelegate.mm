@@ -232,15 +232,15 @@ static bool isSupportedRomOrBiosPath(NSString *path) {
     [_screenView requestRedraw];
 }
 
-- (void)selectRgbMode:(id)sender     { [self applyDisplayConfig:^(CrtDisplayConfig &c) { c.rfMode = false; c.monochrome = false; c.x68k31kMode = false; c.compositeMode = false; }]; }
-- (void)selectColorRfMode:(id)sender { [self applyDisplayConfig:^(CrtDisplayConfig &c) { c.rfMode = true;  c.monochrome = false; c.x68k31kMode = false; c.compositeMode = false; }]; }
-- (void)selectBwRfMode:(id)sender    { [self applyDisplayConfig:^(CrtDisplayConfig &c) { c.rfMode = true;  c.monochrome = true;  c.x68k31kMode = false; c.compositeMode = false; }]; }
+- (void)selectRgbMode:(id)sender     { [self applyDisplayConfig:^(CrtDisplayConfig &c) { c.setDisplayMode(CrtDisplayMode::Rgb15k); }]; }
+- (void)selectColorRfMode:(id)sender { [self applyDisplayConfig:^(CrtDisplayConfig &c) { c.setDisplayMode(CrtDisplayMode::ColorRf); }]; }
+- (void)selectBwRfMode:(id)sender    { [self applyDisplayConfig:^(CrtDisplayConfig &c) { c.setDisplayMode(CrtDisplayMode::BwRf); }]; }
 - (void)selectX68k31kMode:(id)sender {
-    [self applyDisplayConfig:^(CrtDisplayConfig &c) { c.rfMode = false; c.monochrome = false; c.x68k31kMode = true; c.compositeMode = false; }];
+    [self applyDisplayConfig:^(CrtDisplayConfig &c) { c.setDisplayMode(CrtDisplayMode::Cz612d31k); }];
     [_screenView showStatusBannerText:app_l10n::tr(@"CZ-612D 31.5kHz", @"CZ-612D 31.5kHz")];
 }
 - (void)selectCompositeMode:(id)sender {
-    [self applyDisplayConfig:^(CrtDisplayConfig &c) { c.rfMode = false; c.monochrome = false; c.x68k31kMode = false; c.compositeMode = true; }];
+    [self applyDisplayConfig:^(CrtDisplayConfig &c) { c.setDisplayMode(CrtDisplayMode::HeiseiComposite); }];
     [_screenView triggerHeiseiVideoOsd];
     [_screenView showStatusBannerText:app_l10n::tr(@"平成テレビ (ビデオ入力)", @"Heisei TV (Composite Video)")];
 }
@@ -274,9 +274,16 @@ static bool isSupportedRomOrBiosPath(NSString *path) {
 - (void)toggleHvBloom:(id)sender     { [self applyDisplayConfig:^(CrtDisplayConfig &c) { c.hvBloom = (c.hvBloom > 0.1f) ? 0.0f : 1.0f; }]; }
 - (void)toggleCurvature:(id)sender   { [self applyDisplayConfig:^(CrtDisplayConfig &c) { c.curvature = (c.curvature > 0.1f) ? 0.0f : 1.0f; }]; }
 - (void)toggleSlotMask:(id)sender    { [self applyDisplayConfig:^(CrtDisplayConfig &c) { c.slotMask = (c.slotMask > 0.1f) ? 0.0f : 1.0f; }]; }
-- (void)selectRfMild:(id)sender      { [self applyDisplayConfig:^(CrtDisplayConfig &c) { c.rfMode = true; c.x68k31kMode = false; c.compositeMode = false; c.rfSnow = 0.5f; c.rfSignal = 0.65f; }]; }
-- (void)selectRfStandard:(id)sender  { [self applyDisplayConfig:^(CrtDisplayConfig &c) { c.rfMode = true; c.x68k31kMode = false; c.compositeMode = false; c.rfSnow = 1.0f; c.rfSignal = 1.0f;  }]; }
-- (void)selectRfHeavy:(id)sender     { [self applyDisplayConfig:^(CrtDisplayConfig &c) { c.rfMode = true; c.x68k31kMode = false; c.compositeMode = false; c.rfSnow = 1.6f; c.rfSignal = 1.35f; }]; }
+- (void)applyRfStaticLevelWithSnow:(float)snow signal:(float)signal {
+    [self applyDisplayConfig:^(CrtDisplayConfig &c) {
+        c.setDisplayMode(c.isBwRf() ? CrtDisplayMode::BwRf : CrtDisplayMode::ColorRf);
+        c.rfSnow = snow;
+        c.rfSignal = signal;
+    }];
+}
+- (void)selectRfMild:(id)sender     { [self applyRfStaticLevelWithSnow:0.5f signal:0.65f]; }
+- (void)selectRfStandard:(id)sender { [self applyRfStaticLevelWithSnow:1.0f signal:1.0f];  }
+- (void)selectRfHeavy:(id)sender    { [self applyRfStaticLevelWithSnow:1.6f signal:1.35f]; }
 
 - (void)togglePause:(id)sender {
     if (!_famicom.isLoaded()) return;

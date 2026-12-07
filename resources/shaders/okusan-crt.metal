@@ -1,7 +1,8 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// Okusan CRT Dynamics - Unified Metal 2-Pass CRT, RF, Monochrome P4, and HDR/EDR Shaders
+// Okusan CRT Dynamics - Unified Metal 2-Pass CRT Display Shaders
+// Modes: 15kHz RGB, Color VHF RF, Monochrome P4 RF, Sharp CZ-612D 31.5kHz RGB, Heisei RCA Composite + OSD
 // Outputs linear optical light in kCGColorSpaceExtendedLinearSRGB:
 //   0.0 = black, 1.0 = SDR reference white, >1.0 = HDR/EDR peak luminance headroom.
 
@@ -329,6 +330,18 @@ inline float3 applyPhosphorMask(float3 rgb, float2 screenPx, float viewWidth, fl
     return rgb * mix(float3(1.0f), (floorLift + peakSpan * slots) * (1.0f - 0.15f * rowGap), clamp(strength, 0.0f, 1.0f));
 }
 
+inline float computeHdrFactor(float hdrHeadroom, float hdrBoost) {
+    return max(clamp(hdrHeadroom, 1.0f, 3.5f) - 1.0f, 0.0f) * clamp(hdrBoost, 0.0f, 1.5f);
+}
+
+inline float computeViewWidth(float2 outputSize, float texCoordX) {
+    return (outputSize.x > 1.0f) ? outputSize.x : (1.0f / max(abs(dfdx(texCoordX)), 0.0001f));
+}
+
+inline float computeTubeDitherNoise(float2 fragPos, float phase) {
+    return fract(sin(dot(fmod(fragPos, 317.0f), float2(12.9898f, 78.233f)) + phase * 17.0f) * 43758.5453f) - 0.5f;
+}
+
 // Convert calibrated linear CRT light into ExtendedLinearSRGB, preserving 1:1 SDR output
 // when hdrHeadroom == 1.0 and applying physical flyback ABL + unclipped highlight expansion when > 1.0.
 inline float4 finalizeCrtPixel(float3 linearLight,
@@ -342,7 +355,7 @@ inline float4 finalizeCrtPixel(float3 linearLight,
                                float hdrHeadroom,
                                float hdrBoost) {
     float effectiveHeadroom = clamp(hdrHeadroom, 1.0f, 3.5f);
-    float hdrFactor = (effectiveHeadroom - 1.0f) * clamp(hdrBoost, 0.0f, 1.5f);
+    float hdrFactor = computeHdrFactor(hdrHeadroom, hdrBoost);
 
     float3 sdrSrgb = pow(max(linearLight, float3(1e-6f)), float3(kDisplayInvGamma)) + dithering;
     float3 baseLin = srgbToLinear(max(sdrSrgb, 0.0f));
@@ -465,13 +478,13 @@ fragment float4 displayRgbFragment(FullscreenOut in [[stage_in]],
     rgb += max(previous - picture, 0.0f) * kP22Decay;
     rgb = applyGlassHalation(origTex, rgb, geom.p, loadExcess, imgSz, texSz);
 
-    float viewWidth = (u.outputSize.x > 1.0f) ? u.outputSize.x : (1.0f / max(abs(dfdx(in.texCoord.x)), 0.0001f));
-    float hdrFactor = max(clamp(u.hdrHeadroom, 1.0f, 3.5f) - 1.0f, 0.0f) * clamp(u.hdrBoost, 0.0f, 1.5f);
+    float viewWidth = computeViewWidth(u.outputSize, in.texCoord.x);
+    float hdrFactor = computeHdrFactor(u.hdrHeadroom, u.hdrBoost);
     rgb = applyPhosphorMask(rgb, in.position.xy, viewWidth, imgSz.x, u.maskStrength, hdrFactor);
 
     float vignette = 1.0f - 0.24f * smoothstep(0.25f, 1.85f, dot(geom.face, geom.face));
     float hum = 1.0f + 0.003f * sin(geom.p.y * 0.08f + phase * 2.0f);
-    float noise = fract(sin(dot(fmod(in.position.xy, 317.0f), float2(12.9898f, 78.233f)) + phase * 17.0f) * 43758.5453f) - 0.5f;
+    float noise = computeTubeDitherNoise(in.position.xy, phase);
 
     return finalizeCrtPixel(rgb * vignette * hum, beamLoad, geom.aperture, geom.raster, glass,
                             geom.reflection, geom.lip, noise * 0.008f, u.hdrHeadroom, u.hdrBoost);
@@ -598,8 +611,8 @@ fragment float4 displayRfFragment(FullscreenOut in [[stage_in]],
         rgb = applyGlassHalation(origTex, rgb, geom.p, loadExcess, imgSz, texSz);
     }
 
-    float viewWidth = (u.outputSize.x > 1.0f) ? u.outputSize.x : (1.0f / max(abs(dfdx(in.texCoord.x)), 0.0001f));
-    float hdrFactor = max(clamp(u.hdrHeadroom, 1.0f, 3.5f) - 1.0f, 0.0f) * clamp(u.hdrBoost, 0.0f, 1.5f);
+    float viewWidth = computeViewWidth(u.outputSize, in.texCoord.x);
+    float hdrFactor = computeHdrFactor(u.hdrHeadroom, u.hdrBoost);
     rgb = applyPhosphorMask(rgb, in.position.xy, viewWidth, imgSz.x, u.maskStrength, hdrFactor);
 
     float vignette = 1.0f - 0.24f * smoothstep(0.25f, 1.85f, dot(geom.face, geom.face));
@@ -740,7 +753,7 @@ fragment float4 displayBwFragment(FullscreenOut in [[stage_in]],
     float agcWave = 1.0f + 0.014f * u.rfSignal * sin(geom.p.y * 0.05f + phase * 3.1f);
     float rawL = max(lum * vignette * agcWave, 1e-6f);
     // In SDR keep the soft P4 rolloff <= 1.25; in HDR allow P4 silver-white cathode glow to reach further cleanly.
-    float hdrFactor = max(clamp(u.hdrHeadroom, 1.0f, 3.5f) - 1.0f, 0.0f) * clamp(u.hdrBoost, 0.0f, 1.5f);
+    float hdrFactor = computeHdrFactor(u.hdrHeadroom, u.hdrBoost);
     float maxMono = mix(1.25f, 2.20f, saturate(hdrFactor * 0.6f));
     float monoL = clamp(rawL / (1.0f + 0.14f * rawL), 1e-6f, maxMono);
     float3 p4Tint = mix(float3(0.98f, 0.98f, 0.97f), float3(0.98f, 0.99f, 1.00f), smoothstep(0.10f, 0.85f, monoL));
@@ -951,8 +964,8 @@ fragment float4 displayX68k31kFragment(FullscreenOut in [[stage_in]],
     rgb += max(previous - dotCol, 0.0f) * float3(0.032f, 0.062f, 0.046f);
     rgb = applyGlassHalationCustom(origTex, rgb, p, loadExcess, imgSz, texSz, 1.02f, 0.017f, 0.015f, 1.80f);
 
-    float viewWidth = (u.outputSize.x > 1.0f) ? u.outputSize.x : (1.0f / max(abs(dfdx(in.texCoord.x)), 0.0001f));
-    float hdrFactor = max(clamp(u.hdrHeadroom, 1.0f, 3.5f) - 1.0f, 0.0f) * clamp(u.hdrBoost, 0.0f, 1.5f);
+    float viewWidth = computeViewWidth(u.outputSize, in.texCoord.x);
+    float hdrFactor = computeHdrFactor(u.hdrHeadroom, u.hdrBoost);
     rgb = applyDeltaDotTrioMask(rgb, in.position.xy, viewWidth, imgSz.x, u.maskStrength, hdrFactor);
 
     const float3 k9300kBalance = float3(0.95f, 0.98f, 1.04f);
@@ -980,7 +993,7 @@ fragment float4 displayX68k31kFragment(FullscreenOut in [[stage_in]],
 
     // Smoked glass transmission + HDR ABL phosphor rendering.
     float3 glassBaseSrgb = float3(0.010f, 0.012f, 0.015f);
-    float noise = fract(sin(dot(fmod(in.position.xy, 317.0f), float2(12.9898f, 78.233f)) + phase * 17.0f) * 43758.5453f) - 0.5f;
+    float noise = computeTubeDitherNoise(in.position.xy, phase);
     float glassAperture = 1.0f - bezelMask;
     float4 screenOut = finalizeCrtPixel(rgb * k9300kBalance * vignette * glassDepthShadow,
                                         beamLoad, glassAperture, raster, glassBaseSrgb,
@@ -1008,9 +1021,9 @@ inline bool sampleHeiseiOsdRawBit(int gx, int gy) {
         0x3F0078u, 0x3000D8u, 0x300198u, 0x200318u, 0x000618u, 0x000CF8u, 0x0000F8u
     };
     if (gx < 22) {
-        return ((kHi[gy] >> (21 - gx)) & 1u) != 0u;
+        return ((kHi[gy] >> uint(21 - gx)) & 1u) != 0u;
     }
-    return ((kLo[gy] >> (43 - gx)) & 1u) != 0u;
+    return ((kLo[gy] >> uint(43 - gx)) & 1u) != 0u;
 }
 
 inline float sampleHeiseiOsdHalo(int gx, int gy) {
@@ -1106,13 +1119,13 @@ fragment float4 displayCompositeFragment(FullscreenOut in [[stage_in]],
     rgb = compositeHeiseiVideoOsd(rgb, geom.p, geom.signal, fieldParity, loadExcess,
                                   geom.pixelRowsPerSrc, u.interlaced, geom.tvLineDeriv, u.tvInputOsd);
 
-    float viewWidth = (u.outputSize.x > 1.0f) ? u.outputSize.x : (1.0f / max(abs(dfdx(in.texCoord.x)), 0.0001f));
-    float hdrFactor = max(clamp(u.hdrHeadroom, 1.0f, 3.5f) - 1.0f, 0.0f) * clamp(u.hdrBoost, 0.0f, 1.5f);
+    float viewWidth = computeViewWidth(u.outputSize, in.texCoord.x);
+    float hdrFactor = computeHdrFactor(u.hdrHeadroom, u.hdrBoost);
     rgb = applyPhosphorMask(rgb, in.position.xy, viewWidth, imgSz.x, u.maskStrength, hdrFactor);
 
     const float3 kHeiseiWhite = float3(0.97f, 0.99f, 1.02f);
     float vignette = 1.0f - 0.19f * smoothstep(0.28f, 1.88f, dot(geom.face, geom.face));
-    float noise = fract(sin(dot(fmod(in.position.xy, 317.0f), float2(12.9898f, 78.233f)) + phase * 17.0f) * 43758.5453f) - 0.5f;
+    float noise = computeTubeDitherNoise(in.position.xy, phase);
 
     return finalizeCrtPixel(rgb * kHeiseiWhite * vignette, beamLoad, geom.aperture, geom.raster, glass,
                             geom.reflection, geom.lip, noise * 0.005f, u.hdrHeadroom, u.hdrBoost);

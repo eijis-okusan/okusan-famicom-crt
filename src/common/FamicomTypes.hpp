@@ -14,7 +14,18 @@ enum class TvAudioProfile : int {
     HeiseiAvTv    = 2  // 1990s CRT TV speaker over clean RCA AV input (fuller range, no FM hiss)
 };
 
+/// Canonical mutually-exclusive CRT display mode selected by the user.
+enum class CrtDisplayMode : int {
+    Rgb15k = 0,      // 15 kHz RGB monitor
+    ColorRf,         // 1980s Color VHF RF television
+    BwRf,            // 1970s P4 Monochrome VHF RF television
+    Cz612d31k,       // Sharp X68000 CZ-612D 31.5 kHz progressive RGB monitor
+    HeiseiComposite  // 1990s Heisei Japanese CRT TV via RCA composite video + "ビデオ" OSD
+};
+
 /// User-configurable analog television and CRT monitor display options.
+/// Underlying boolean fields are preserved for backwards-compatible NSUserDefaults persistence;
+/// prefer `displayMode()` / `setDisplayMode()` for state inspection and transitions.
 struct CrtDisplayConfig {
     bool rfMode = true;        // false = RGB/Composite/31.5kHz, true = VHF RF Television
     bool monochrome = false;   // true (when rfMode) = 1970s P4 B&W RF television
@@ -28,20 +39,60 @@ struct CrtDisplayConfig {
     float rfSnow = 1.0f;       // RF noise floor (0.0 .. 2.0)
     float rfSignal = 1.0f;     // RF interference / chroma artifact level (0.0 .. 2.0)
 
+    /// Resolves the canonical active display mode from the persisted boolean flags.
+    CrtDisplayMode displayMode() const {
+        if (rfMode) return monochrome ? CrtDisplayMode::BwRf : CrtDisplayMode::ColorRf;
+        if (x68k31kMode) return CrtDisplayMode::Cz612d31k;
+        if (compositeMode) return CrtDisplayMode::HeiseiComposite;
+        return CrtDisplayMode::Rgb15k;
+    }
+
+    /// Atomically selects a display mode, keeping all persisted mode flags mutually consistent.
+    void setDisplayMode(CrtDisplayMode mode) {
+        rfMode        = (mode == CrtDisplayMode::ColorRf || mode == CrtDisplayMode::BwRf);
+        monochrome    = (mode == CrtDisplayMode::BwRf);
+        x68k31kMode   = (mode == CrtDisplayMode::Cz612d31k);
+        compositeMode = (mode == CrtDisplayMode::HeiseiComposite);
+    }
+
+    bool isRgb15k() const          { return displayMode() == CrtDisplayMode::Rgb15k; }
+    bool isColorRf() const         { return displayMode() == CrtDisplayMode::ColorRf; }
+    bool isBwRf() const            { return displayMode() == CrtDisplayMode::BwRf; }
+    bool isCz612d31k() const       { return displayMode() == CrtDisplayMode::Cz612d31k; }
+    bool isHeiseiComposite() const { return displayMode() == CrtDisplayMode::HeiseiComposite; }
+
     /// Returns the audio speaker/input profile associated with the active monitor mode.
     TvAudioProfile audioProfile() const {
-        if (rfMode) return TvAudioProfile::ShowaRfMono;
-        if (compositeMode && !x68k31kMode) return TvAudioProfile::HeiseiAvTv;
+        switch (displayMode()) {
+            case CrtDisplayMode::ColorRf:
+            case CrtDisplayMode::BwRf:            return TvAudioProfile::ShowaRfMono;
+            case CrtDisplayMode::HeiseiComposite: return TvAudioProfile::HeiseiAvTv;
+            case CrtDisplayMode::Rgb15k:
+            case CrtDisplayMode::Cz612d31k:       return TvAudioProfile::DirectMonitor;
+        }
         return TvAudioProfile::DirectMonitor;
+    }
+
+    bool matchesRgbFlatPreset() const {
+        return isRgb15k() && curvature < 0.1f;
+    }
+
+    bool matchesRfCurvedNoisePreset() const {
+        return isColorRf() && curvature > 0.1f && rfSnow > 0.1f;
+    }
+
+    bool matchesHeiseiCompositePreset() const {
+        return isHeiseiComposite() && interlaced && curvature > 0.1f && slotMask > 0.1f;
+    }
+
+    bool matchesCz612d31kPreset() const {
+        return isCz612d31k() && curvature > 0.1f && hvBloom > 0.1f && slotMask > 0.1f;
     }
 
     /// Returns a flat-screen 15 kHz RGB monitor preset while preserving interlace/HDR preferences.
     static CrtDisplayConfig rgbFlatPreset(const CrtDisplayConfig &base) {
         CrtDisplayConfig next = base;
-        next.rfMode = false;
-        next.monochrome = false;
-        next.x68k31kMode = false;
-        next.compositeMode = false;
+        next.setDisplayMode(CrtDisplayMode::Rgb15k);
         next.curvature = 0.0f;
         return next;
     }
@@ -49,10 +100,7 @@ struct CrtDisplayConfig {
     /// Returns a curved consumer Color RF TV preset with standard snow & interference enabled.
     static CrtDisplayConfig rfCurvedNoisePreset(const CrtDisplayConfig &base) {
         CrtDisplayConfig next = base;
-        next.rfMode = true;
-        next.monochrome = false;
-        next.x68k31kMode = false;
-        next.compositeMode = false;
+        next.setDisplayMode(CrtDisplayMode::ColorRf);
         next.curvature = 1.0f;
         next.hvBloom = 1.0f;
         next.slotMask = 1.0f;
@@ -64,10 +112,7 @@ struct CrtDisplayConfig {
     /// Returns a calibrated 1990s Heisei RCA Composite TV preset (curved glass, 480i, fuller TV speaker).
     static CrtDisplayConfig heiseiCompositePreset(const CrtDisplayConfig &base) {
         CrtDisplayConfig next = base;
-        next.rfMode = false;
-        next.monochrome = false;
-        next.x68k31kMode = false;
-        next.compositeMode = true;
+        next.setDisplayMode(CrtDisplayMode::HeiseiComposite);
         next.interlaced = true;
         next.curvature = 1.0f;
         next.hvBloom = 1.0f;
@@ -78,10 +123,7 @@ struct CrtDisplayConfig {
     /// Returns a calibrated Sharp CZ-612D 31.5 kHz RGB monitor preset with 3D FST glass & bezel optics.
     static CrtDisplayConfig cz612d31kPreset(const CrtDisplayConfig &base) {
         CrtDisplayConfig next = base;
-        next.rfMode = false;
-        next.monochrome = false;
-        next.x68k31kMode = true;
-        next.compositeMode = false;
+        next.setDisplayMode(CrtDisplayMode::Cz612d31k);
         next.curvature = 1.0f;
         next.hvBloom = 1.0f;
         next.slotMask = 1.0f;

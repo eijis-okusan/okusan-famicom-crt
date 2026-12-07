@@ -2,7 +2,7 @@
 
 **English** | [日本語 (Japanese)](README.ja.md)
 
-A standalone Famicom / NES player for macOS that pairs a **1980s 14-inch CRT television simulation** (300-ohm VHF RF signal, single-gun B&W P4 phosphor mode, cheap plastic-cabinet monaural speaker DSP) with a **physical & electrical simulator of tilted 60-pin Famicom cartridge contacts**, **Famicom 3D System (HVC-031) shutter / stereoscopic views**, and **Famicom Disk System (HVC-022)** disk drive & fault emulation.
+A standalone Famicom / NES player for macOS that pairs **five analog CRT television & monitor simulations** (15 kHz RGB, 1980s 300-ohm VHF Color/B&W P4 RF television, 1990s Heisei RCA composite TV with top-left yellow-green 「ビデオ」 OSD, and Sharp CZ-612D 31.5 kHz progressive RGB monitor — each with matching speaker DSP) with a **physical & electrical simulator of tilted 60-pin Famicom cartridge contacts**, **Famicom 3D System (HVC-031) shutter / stereoscopic views**, and **Famicom Disk System (HVC-022)** disk drive & fault emulation.
 
 > **No ROMs or FDS BIOS files (`disksys.rom`) are included.**  
 > Launching the app without a cartridge powers the television on into open-tuner **RF snow standby**—just like turning on an old CRT TV before inserting a cassette. Drag and drop any `.nes` / `.fds` / BIOS file onto the window or press `Cmd + O` to insert it and power on the console.
@@ -31,7 +31,7 @@ A standalone Famicom / NES player for macOS that pairs a **1980s 14-inch CRT tel
 
 ### 1. Two-Pass Metal HDR/EDR CRT Display & VSync Pipeline (`src/video/`, `resources/shaders/`)
 
-Video rendering runs on a **Metal** `MTKView` (`MTLPixelFormatRGBA16Float` in `ExtendedLinearSRGB`) compiled at runtime from [`okusan-crt.metal`](resources/shaders/okusan-crt.metal) (with GLSL reference shaders retained alongside). **Pass 0** (`beamloadFragment`) downsamples squared Rec.601 luminance across the current and previous frames into a `1×1 RGBA16Float` target (fed from a 4-slot texture ring) to estimate cathode beam load and flyback high-voltage sag, followed by one of three **Pass 1** display shaders. Frame cadence is driven by `EmulationPacer` (`CADisplayLink` locked 1:1 on 60 Hz / 1:2 on 120 Hz ProMotion displays with an `NSActivityLatencyCritical` assertion) paired with smooth Dynamic Rate Control (`MacAudioEngine`) for tear- and stutter-free scrolling:
+Video rendering runs on a **Metal** `MTKView` (`MTLPixelFormatRGBA16Float` in `ExtendedLinearSRGB`) compiled at runtime from [`okusan-crt.metal`](resources/shaders/okusan-crt.metal) (with GLSL reference shaders retained alongside). **Pass 0** (`beamloadFragment`) downsamples squared Rec.601 luminance across the current and previous frames into a `1×1 RGBA16Float` target (fed from a 4-slot texture ring) to estimate cathode beam load and flyback high-voltage sag, followed by one of **five** **Pass 1** display shaders (`displayRgbFragment`, `displayRfFragment`, `displayBwFragment`, `displayX68k31kFragment`, or `displayCompositeFragment`). Frame cadence is driven by `EmulationPacer` (`CADisplayLink` locked 1:1 on 60 Hz / 1:2 on 120 Hz ProMotion displays with an `NSActivityLatencyCritical` assertion) paired with smooth Dynamic Rate Control (`MacAudioEngine`) for tear- and stutter-free scrolling:
 
 - **HDR / EDR CRT Luminance & Physical ABL (`Cmd + D`)**
   - On HDR / XDR displays (`NSScreen.maximumExtendedDynamicRangeColorComponentValue > 1.0`), `CrtScreenView` unlocks macOS Extended Dynamic Range luminance within standard Rec.601/sRGB phosphor primaries (without distorting vintage colors into wide gamut).
@@ -50,13 +50,14 @@ Video rendering runs on a **Metal** `MTKView` (`MTLPixelFormatRGBA16Float` in `E
 - **Standby & Brownout RF Snow**
   - When no ROM is loaded, the Famicom power switch (`O`) is off, or tilted cartridge resistance drops rail `Vcc < 3.40 V`, RGB mode cuts to black while RF modes display animated white-noise static on the curved 480i raster.
 
-### 2. 14-Inch Monaural TV Speaker & Freeze DSP (`src/audio/TvSpeakerDsp.hpp`, `MacAudioEngine.mm`)
+### 2. TV Speaker Profiles & Contact-Freeze DSP (`src/audio/TvSpeakerDsp.hpp`, `MacAudioEngine.mm`)
 
-In RF modes, stereo APU output is summed to mono and routed through [`TvSpeakerDsp`](src/audio/TvSpeakerDsp.hpp):
+Audio routing automatically follows the active display mode (`CrtDisplayConfig::audioProfile()`), switching cleanly between **Direct Monitor** bypass (`RGB` / `CZ-612D`), **Showa 14" RF Mono Speaker** (`Color RF` / `B&W RF`), and **Heisei AV TV Speaker** (`Heisei TV`) via [`TvSpeakerDsp`](src/audio/TvSpeakerDsp.hpp):
 
-- **Small Paper-Cone Speaker EQ**: Cascaded 2nd-order 580 Hz HPFs (24 dB/oct bass rolloff), a 740 Hz midrange scoop (`-4.5 dB`), a 1650 Hz narrow cone resonance (`+6.5 dB`), cascaded 2850 Hz LPFs, and soft `tanh(1.48x)` speaker/amp saturation.
-- **Screen-Modulated Intercarrier Buzz**: Every frame [`FrameLuminanceStats`](src/audio/TvSpeakerDsp.hpp) samples luma, white peaks, chroma, and horizontal edges across 16 vertical screen bands to modulate 59.94 Hz vertical-sync buzz and `720 / 1080 / 1560 Hz` intercarrier harmonics—bright white text or flashes audibly buzz the speaker.
-- **De-Clicked Gates & Crossfades**: 20 ms power gate, 8 ms reset mute gate, 12 ms RGB↔RF crossfade, and open-tuner white noise (`380 Hz–6.2 kHz`) when unpowered.
+- **1980s Showa Small Paper-Cone Speaker EQ (`ShowaRfMono`)**: Sums stereo APU output to mono through cascaded 2nd-order 580 Hz HPFs (24 dB/oct bass rolloff), a 740 Hz midrange scoop (`-4.5 dB`), a 1650 Hz narrow cone resonance (`+6.5 dB`), cascaded 2850 Hz LPFs, and soft `tanh(1.48x)` speaker/amp saturation.
+- **1990s Heisei Built-In TV Speaker EQ (`HeiseiAvTv`)**: Fuller **205–6800 Hz** living-room CRT cabinet response over clean baseband RCA AV input with zero VHF FM tuner hiss or open-tuner static.
+- **Screen-Modulated Intercarrier Buzz**: Every frame [`FrameLuminanceStats`](src/audio/TvSpeakerDsp.hpp) samples luma, white peaks, chroma, and horizontal edges across 16 vertical screen bands to modulate 59.94 Hz vertical-sync buzz and `720 / 1080 / 1560 Hz` intercarrier harmonics—bright white text or flashes audibly buzz the speaker in RF modes.
+- **De-Clicked Gates & Crossfades**: 20 ms power gate, 8 ms reset mute gate, 12 ms mode crossfade, and open-tuner white noise (`380 Hz–6.2 kHz`) when unpowered in RF modes.
 - **Cartridge Contact Freeze (`F`)**: Pressing `F` randomly triggers one of four classic hardware crash styles—clean AMDF pitch-locked tone, rapid 2-frame machine-gun stutter, `$2001` color-emphasis / palette inversion, or scattered 8×8 VRAM tile garbage (including synthesized pulse/square buzz fallback if triggered immediately after boot)—and pressing `F` again cleanly resumes gameplay.
 - **Cartridge Audio Pins (`Pin 45/46`)**: `SND IN / SND OUT` contact area smoothly attenuates game audio over a ~5 ms ramp when tilting the cartridge.
 
@@ -120,7 +121,7 @@ make run
 ```
 
 Build outputs are placed under `build/`:
-- `build/Okusan Famicom CRT.app` (bundles `fceumm_libretro.dylib`, GLSL shaders, `AppIcon.icns`, `Info.plist`, and `LICENSE.txt`, ad-hoc code signed)
+- `build/Okusan Famicom CRT.app` (bundles `fceumm_libretro.dylib`, `okusan-crt.metal` + GLSL reference shaders, `AppIcon.icns`, `Info.plist`, and `LICENSE.txt`, ad-hoc code signed)
 
 ### Useful Make Targets
 

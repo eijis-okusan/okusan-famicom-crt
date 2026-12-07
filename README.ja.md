@@ -2,7 +2,7 @@
 
 [English](README.md) | **日本語 (Japanese)**
 
-1980年代の家庭用 **14型ブラウン管テレビ**（VHF 300Ω RF 接続・小口径モノラルスピーカー・単一電子銃 白黒P4モード）と、ファミコンカセット60ピンの **「斜め差し接触不良」**、**ファミコン3Dシステム（HVC-031）表示モード**、および **ディスクシステム（HVC-022）ドライブ＆エラー再現** を統合した macOS 用ファミコン／NES プレイヤーです。
+**5 種類のブラウン管テレビ・モニター再現**（15 kHz RGB・昭和カラー／白黒 P4 VHF RF テレビ・平成 90 年代 RCA ビデオ入力＋左上黄緑「ビデオ」OSD・シャープ CZ-612D 31.5 kHz プログレッシブ RGB モニター、各接続に応じた TV スピーカー DSP 付き）と、ファミコンカセット60ピンの **「斜め差し接触不良」**、**ファミコン3Dシステム（HVC-031）表示モード**、および **ディスクシステム（HVC-022）ドライブ＆エラー再現** を統合した macOS 用ファミコン／NES プレイヤーです。
 
 > **ROM データおよび FDS BIOS（`disksys.rom`）は一切同梱していません。**  
 > ROM 未挿入で起動すると、昔のテレビにカセットを挿さずに電源を入れたときのような **無信号 RF 砂嵐待機** から始まります。`.nes` / `.fds` / BIOS ファイルをウィンドウへドラッグ＆ドロップするか `Cmd + O` で開くと、本体電源が入ります。
@@ -31,7 +31,7 @@
 
 ### 1. 2-Pass Metal HDR/EDR ブラウン管パイプライン＆ VSync 同期（`src/video/`, `resources/shaders/`）
 
-映像出力は `ExtendedLinearSRGB` 色空間の **Metal** `MTKView`（`MTLPixelFormatRGBA16Float`）上で [`okusan-crt.metal`](resources/shaders/okusan-crt.metal) を実行時コンパイルして描画します（参照用 GLSL も併存）。**Pass 0**（`beamloadFragment`）で現フレームと前フレームの Rec.601 輝度二乗値を `1×1 RGBA16Float` ターゲットへ縮小平滑化してカソードビーム負荷とフライバック高圧低下を推定し、続いて 3 種類の **Pass 1** シェーダのいずれかへ出力します。フレーム同期は `EmulationPacer`（`CADisplayLink` による 60 Hz 1:1 / 120 Hz ProMotion 1:2 ロック＋`NSActivityLatencyCritical` 指定）と `MacAudioEngine` 側の Dynamic Rate Control（DRC）により、スクロール時の引っかかりや音割れを抑えています。
+映像出力は `ExtendedLinearSRGB` 色空間の **Metal** `MTKView`（`MTLPixelFormatRGBA16Float`）上で [`okusan-crt.metal`](resources/shaders/okusan-crt.metal) を実行時コンパイルして描画します（参照用 GLSL も併存）。**Pass 0**（`beamloadFragment`）で現フレームと前フレームの Rec.601 輝度二乗値を `1×1 RGBA16Float` ターゲットへ縮小平滑化してカソードビーム負荷とフライバック高圧低下を推定し、続いて **5 種類** の **Pass 1** シェーダ（`displayRgbFragment` / `displayRfFragment` / `displayBwFragment` / `displayX68k31kFragment` / `displayCompositeFragment`）のいずれかへ出力します。フレーム同期は `EmulationPacer`（`CADisplayLink` による 60 Hz 1:1 / 120 Hz ProMotion 1:2 ロック＋`NSActivityLatencyCritical` 指定）と `MacAudioEngine` 側の Dynamic Rate Control（DRC）により、スクロール時の引っかかりや音割れを抑えています。
 
 - **HDR CRT ピーク強調（EDR / `Cmd + D`）＆実機準拠 ABL**
   - XDR / HDR ディスプレイ（`NSScreen.maximumExtendedDynamicRangeColorComponentValue > 1.0`）接続時、色域は昭和ブラウン管（sRGB / Rec.601 プライマリ）のまま変えずに、輝度ヘッドルームだけを拡張します。
@@ -50,13 +50,14 @@
 - **未信号・通電断の砂嵐**
   - ROM 未挿入、本体電源 OFF（`O`）、または斜め差しでカートリッジ電圧が `Vcc < 3.40 V` に落ちると、RGB モードでは黒画面、RF モードでは湾曲走査線越しの RF 砂嵐を表示します。
 
-### 2. 14型モノラル TV スピーカー & フリーズ DSP（`src/audio/TvSpeakerDsp.hpp`, `MacAudioEngine.mm`）
+### 2. TV スピーカー特性プロファイル & 接触フリーズ DSP（`src/audio/TvSpeakerDsp.hpp`, `MacAudioEngine.mm`）
 
-RF モード時は APU ステレオ出力をモノラル合成し、[`TvSpeakerDsp`](src/audio/TvSpeakerDsp.hpp) を通して再生します。
+音声経路は選択中の表示モード（`CrtDisplayConfig::audioProfile()`）に連動し、**ダイレクトモニター出力**（RGB / CZ-612D）・**昭和14型モノラル RF スピーカー**（カラー／白黒 RF）・**平成 AV テレビ内蔵スピーカー**（平成テレビ）を [`TvSpeakerDsp`](src/audio/TvSpeakerDsp.hpp) で滑らかに切り替えます。
 
-- **小口径紙コーンスピーカー EQ**: カスケード 580 Hz HPF（24 dB/oct で低音をカット）、740 Hz 中低域ディップ（`-4.5 dB`）、1650 Hz 小口径コーン共振ピーク（`+6.5 dB`）、カスケード 2850 Hz LPF、および `tanh(1.48x)` の小出力アンプ飽和を通します。
-- **画面連動インターキャリアバズ**: 毎フレーム [`FrameLuminanceStats`](src/audio/TvSpeakerDsp.hpp) で画面を縦 16 帯域に分割し、輝度・白ピーク・彩度・水平エッジ量を解析して 59.94 Hz 垂直同期バズおよび `720 / 1080 / 1560 Hz` 高調波を変調。白い文字ウィンドウや高コントラスト画面でリアルに「ジーッ」と鳴ります。
-- **無ポップゲート & クロスフェード**: 電源スイッチ（20 ms）・リセット長押し（8 ms）・RGB↔RF 切替（12 ms）を滑らかにフェードし、無信号時は `380 Hz〜6.2 kHz` の TV チューナーホワイトノイズへ切り替えます。
+- **昭和 小口径紙コーンスピーカー EQ（`ShowaRfMono`）**: APU 出力をモノラル合成し、カスケード 580 Hz HPF（24 dB/oct で低音をカット）、740 Hz 中低域ディップ（`-4.5 dB`）、1650 Hz 小口径コーン共振ピーク（`+6.5 dB`）、カスケード 2850 Hz LPF、および `tanh(1.48x)` の小出力アンプ飽和を通します。
+- **平成 大型内蔵スピーカー EQ（`HeiseiAvTv`）**: クリーンな RCA AV 入力に合わせて **205–6800 Hz** へ帯域を広げた 90 年代家庭用テレビ内蔵スピーカー特性を再現します（VHF FM チューナーノイズや未信号ホワイトノイズなし）。
+- **画面連動インターキャリアバズ**: 毎フレーム [`FrameLuminanceStats`](src/audio/TvSpeakerDsp.hpp) で画面を縦 16 帯域に分割し、輝度・白ピーク・彩度・水平エッジ量を解析して 59.94 Hz 垂直同期バズおよび `720 / 1080 / 1560 Hz` 高調波を変調。RF モードでは白い文字ウィンドウや高コントラスト画面でリアルに「ジーッ」と鳴ります。
+- **無ポップゲート & クロスフェード**: 電源スイッチ（20 ms）・リセット長押し（8 ms）・表示モード切替（12 ms）を滑らかにフェードし、RF モードの無信号時は `380 Hz〜6.2 kHz` の TV チューナーホワイトノイズへ切り替えます。
 - **接触フリーズ（`F`）**: `F` を押すたびに 4 種類の実機風フリーズ（AMDF ピッチ固定「ピーッ」静止／2フレーム・マシンガンコマ切れ振動／`$2001` 色強調・毒色パレット化け／8×8 VRAM タイルゴミ散乱。起動直後の無音状態でも実機風バズを合成）からランダム発動し、再押下で正常に復帰します。
 - **音声ピン減衰（Pin 45/46）**: `SND IN / SND OUT` の接触度に応じてゲーム音声を ~5 ms ランプで滑らかに減衰します。
 
@@ -119,7 +120,7 @@ make
 make run
 ```
 
-ビルド成果物は `build/Okusan Famicom CRT.app` に出力されます（コア動的ライブラリ、GLSL シェーダ、`AppIcon.icns`、`Info.plist`、`LICENSE.txt` を内包し、アドホック署名まで自動実行します）。
+ビルド成果物は `build/Okusan Famicom CRT.app` に出力されます（コア動的ライブラリ、Metal シェーダ `okusan-crt.metal` ＋参照用 GLSL、`AppIcon.icns`、`Info.plist`、`LICENSE.txt` を内包し、アドホック署名まで自動実行します）。
 
 ### Make ターゲット一覧
 

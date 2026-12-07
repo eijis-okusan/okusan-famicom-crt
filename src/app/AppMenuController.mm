@@ -370,32 +370,19 @@ void assignUnmodifiedFunctionKey(unichar fnKey, NSMenuItem *item) {
                             view3dMode:(Famicom3dViewMode)view3dMode
                           invert3dEyes:(BOOL)invert3dEyes
                              fdsStatus:(const FdsDriveStatus &)fdsStatus {
-    const BOOL isBwMode = config.rfMode && config.monochrome;
-    const BOOL isX68kMode = !config.rfMode && config.x68k31kMode;
-    const BOOL isCompositeMode = !config.rfMode && !isX68kMode && config.compositeMode;
+    const CrtDisplayMode mode = config.displayMode();
+    const BOOL isBwMode = (mode == CrtDisplayMode::BwRf);
+    const BOOL isX68kMode = (mode == CrtDisplayMode::Cz612d31k);
 
-    _menuRgb.state = (!config.rfMode && !isX68kMode && !isCompositeMode)
-                         ? NSControlStateValueOn
-                         : NSControlStateValueOff;
-    _menuRf.state = (config.rfMode && !config.monochrome) ? NSControlStateValueOn : NSControlStateValueOff;
+    _menuRgb.state = (mode == CrtDisplayMode::Rgb15k) ? NSControlStateValueOn : NSControlStateValueOff;
+    _menuRf.state = (mode == CrtDisplayMode::ColorRf) ? NSControlStateValueOn : NSControlStateValueOff;
     _menuBwRf.state = isBwMode ? NSControlStateValueOn : NSControlStateValueOff;
     _menuX68k31k.state = isX68kMode ? NSControlStateValueOn : NSControlStateValueOff;
-    _menuComposite.state = isCompositeMode ? NSControlStateValueOn : NSControlStateValueOff;
-    _menuPresetRgbFlat.state = (!config.rfMode && !isX68kMode && !isCompositeMode && config.curvature < 0.1f)
-                                   ? NSControlStateValueOn
-                                   : NSControlStateValueOff;
-    _menuPresetRfCurvedNoise.state = (config.rfMode && !config.monochrome &&
-                                      config.curvature > 0.1f && config.rfSnow > 0.1f)
-                                         ? NSControlStateValueOn
-                                         : NSControlStateValueOff;
-    _menuPresetHeiseiComposite.state = (isCompositeMode && config.interlaced &&
-                                        config.curvature > 0.1f && config.slotMask > 0.1f)
-                                           ? NSControlStateValueOn
-                                           : NSControlStateValueOff;
-    _menuPresetCz612d.state = (isX68kMode && config.curvature > 0.1f &&
-                               config.hvBloom > 0.1f && config.slotMask > 0.1f)
-                                  ? NSControlStateValueOn
-                                  : NSControlStateValueOff;
+    _menuComposite.state = (mode == CrtDisplayMode::HeiseiComposite) ? NSControlStateValueOn : NSControlStateValueOff;
+    _menuPresetRgbFlat.state = config.matchesRgbFlatPreset() ? NSControlStateValueOn : NSControlStateValueOff;
+    _menuPresetRfCurvedNoise.state = config.matchesRfCurvedNoisePreset() ? NSControlStateValueOn : NSControlStateValueOff;
+    _menuPresetHeiseiComposite.state = config.matchesHeiseiCompositePreset() ? NSControlStateValueOn : NSControlStateValueOff;
+    _menuPresetCz612d.state = config.matchesCz612d31kPreset() ? NSControlStateValueOn : NSControlStateValueOff;
     _menuInterlaced.enabled = !isX68kMode;
     _menuInterlaced.state = (!isX68kMode && config.interlaced) ? NSControlStateValueOn : NSControlStateValueOff;
     _menuHdr.state = config.hdrEnabled ? NSControlStateValueOn : NSControlStateValueOff;
