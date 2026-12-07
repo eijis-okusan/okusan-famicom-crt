@@ -997,53 +997,31 @@ fragment float4 displayX68k31kFragment(FullscreenOut in [[stage_in]],
 // - Deeper black smoked glass, regulated flyback HV (0.011), refined convergence, and ~8800K TV balance
 
 inline bool sampleHeiseiOsdRawBit(int gx, int gy) {
-    if (gy < 0 || gy >= 20 || gx < 0 || gx >= 56) return false;
-    // 56x20 classic 1990s Japanese CRT TV gothic "ビデオ" OSD bitmap (split into 28-bit hi/lo words).
-    constexpr uint kHi[20] = {
-        0x000CC00u, 0x6006600u, 0x600667Fu, 0x600337Fu, 0x6000000u,
-        0x600F800u, 0x607F800u, 0x7FFE0FFu, 0x7FF01FFu, 0x7F001FFu,
-        0x7000001u, 0x6000001u, 0x6000001u, 0x6000003u, 0x6000003u,
-        0x6000007u, 0x700000Fu, 0x7FFF03Eu, 0x3FFF07Cu, 0x1FFE070u
+    if (gy < 0 || gy >= 14 || gx < 0 || gx >= 44) return false;
+    // 44x14 crisp angular 1990s Japanese TV OSD ROM bitmap for "ビデオ" (split into 22-bit hi/lo words).
+    constexpr uint kHi[14] = {
+        0x001200u, 0x181B00u, 0x18091Fu, 0x18001Fu, 0x181C00u, 0x18FC00u, 0x1FE03Fu,
+        0x1F003Fu, 0x180000u, 0x180000u, 0x180001u, 0x180003u, 0x1FFC0Eu, 0x1FFC0Cu
     };
-    constexpr uint kLo[20] = {
-        0x0480000u, 0x06C0070u, 0xE360070u, 0xE360070u, 0x001FFFFu,
-        0x001FFFFu, 0x001FFFFu, 0xFF001F0u, 0xFF003F0u, 0xFF007F0u,
-        0x8000770u, 0x8000E70u, 0x8001C70u, 0x8003870u, 0x8007070u,
-        0x000E070u, 0x001C070u, 0x00003F0u, 0x00003F0u, 0x00003E0u
+    constexpr uint kLo[14] = {
+        0x048000u, 0x06C018u, 0x324018u, 0x300018u, 0x001FFFu, 0x001FFFu, 0x3F0038u,
+        0x3F0078u, 0x3000D8u, 0x300198u, 0x200318u, 0x000618u, 0x000CF8u, 0x0000F8u
     };
-    if (gx < 28) {
-        return ((kHi[gy] >> (27 - gx)) & 1u) != 0u;
+    if (gx < 22) {
+        return ((kHi[gy] >> (21 - gx)) & 1u) != 0u;
     }
-    return ((kLo[gy] >> (55 - gx)) & 1u) != 0u;
+    return ((kLo[gy] >> (43 - gx)) & 1u) != 0u;
 }
 
-inline float sampleHeiseiOsdCoverage(float2 local) {
-    // Soft 2x2 bilinear sampling in OSD grid space gives authentic smooth CRT OSD stroke terminals.
-    float2 q = local - 0.5f;
-    int x0 = int(floor(q.x));
-    int y0 = int(floor(q.y));
-    float fx = fract(q.x);
-    float fy = fract(q.y);
-    float b00 = sampleHeiseiOsdRawBit(x0,     y0    ) ? 1.0f : 0.0f;
-    float b10 = sampleHeiseiOsdRawBit(x0 + 1, y0    ) ? 1.0f : 0.0f;
-    float b01 = sampleHeiseiOsdRawBit(x0,     y0 + 1) ? 1.0f : 0.0f;
-    float b11 = sampleHeiseiOsdRawBit(x0 + 1, y0 + 1) ? 1.0f : 0.0f;
-    float cov = mix(mix(b00, b10, fx), mix(b01, b11, fx), fy);
-    return smoothstep(0.18f, 0.72f, cov);
-}
-
-inline float sampleHeiseiOsdHalo(float2 local) {
+inline float sampleHeiseiOsdHalo(int gx, int gy) {
     float acc = 0.0f;
-    const float2 offs[8] = {
-        float2(-1.2f,  0.0f), float2( 1.2f,  0.0f), float2( 0.0f, -1.2f), float2( 0.0f,  1.2f),
-        float2(-1.1f, -1.1f), float2( 1.1f, -1.1f), float2(-1.1f,  1.1f), float2( 1.1f,  1.1f)
-    };
-    for (int i = 0; i < 8; ++i) {
-        int gx = int(floor(local.x + offs[i].x));
-        int gy = int(floor(local.y + offs[i].y));
-        if (sampleHeiseiOsdRawBit(gx, gy)) acc += 0.125f;
-    }
-    return acc;
+    if (sampleHeiseiOsdRawBit(gx - 1, gy)) acc += 0.20f;
+    if (sampleHeiseiOsdRawBit(gx + 1, gy)) acc += 0.20f;
+    if (sampleHeiseiOsdRawBit(gx, gy - 1)) acc += 0.20f;
+    if (sampleHeiseiOsdRawBit(gx, gy + 1)) acc += 0.20f;
+    if (sampleHeiseiOsdRawBit(gx - 1, gy - 1)) acc += 0.15f;
+    if (sampleHeiseiOsdRawBit(gx + 1, gy + 1)) acc += 0.05f;
+    return saturate(acc);
 }
 
 inline float3 compositeHeiseiVideoOsd(float3 crtRgb,
@@ -1057,26 +1035,28 @@ inline float3 compositeHeiseiVideoOsd(float3 crtRgb,
                                       float osdFlag) {
     if (osdFlag <= 0.5f) return crtRgb;
 
-    // Exact 1990s TV top-left proportion: x = 6.0%..22.4% (42 NES px), y = 6.6%..13.7% (17.1 NES px).
-    float2 local = (p - float2(15.4f, 15.8f)) / float2(0.75f, 0.855f);
-    if (local.x < -2.0f || local.x >= 58.0f || local.y < -2.0f || local.y >= 22.0f) return crtRgb;
+    // Exact 1990s TV top-left proportion with sharp nearest-neighbor square OSD dots (no corner rounding).
+    float2 local = (p - float2(15.4f, 15.8f)) / float2(0.955f, 1.22f);
+    if (local.x < -1.0f || local.x >= 45.0f || local.y < -1.0f || local.y >= 15.0f) return crtRgb;
 
-    float core = sampleHeiseiOsdCoverage(local);
-    float halo = sampleHeiseiOsdHalo(local);
+    int gx = int(floor(local.x));
+    int gy = int(floor(local.y));
+    float core = sampleHeiseiOsdRawBit(gx, gy) ? 1.0f : 0.0f;
+    float halo = (core > 0.5f) ? 0.0f : sampleHeiseiOsdHalo(gx, gy);
     if (core <= 0.001f && halo <= 0.001f) return crtRgb;
 
-    // Match the CRT's active scanline envelope so the OSD passes cleanly through the cathode raster.
+    // Match the CRT's active scanline envelope so the angular OSD passes cleanly through the cathode raster.
     float scanFactor = synthesizeScanlines(float3(1.0f), float3(1.0f), fract(p.y), signal, fieldParity,
                                            loadExcess, pixelRowsPerSrc, interlacedFlag, tvLineDeriv).g;
 
-    // Subtle dark video-blanking edge only over bright video + soft warm chartreuse CRT glass glow.
-    float blankAmt = saturate(max(core, halo * 1.15f));
-    float3 outRgb = crtRgb * mix(1.0f, 0.22f, blankAmt);
+    // Crisp dark edge blanking over bright video + slight chartreuse phosphor bloom around lit corners.
+    float blankAmt = (core > 0.5f) ? 1.0f : saturate(halo * 1.4f);
+    float3 outRgb = crtRgb * mix(1.0f, 0.20f, blankAmt);
 
     // Authentic 1990s Japanese TV chartreuse yellow-green (~RGB 134,222,12 -> warm lime glow).
     const float3 kOsdYellowGreen = float3(0.35f, 1.00f, 0.006f);
     outRgb += kOsdYellowGreen * (core * scanFactor * 1.06f);
-    outRgb += kOsdYellowGreen * (halo * (1.0f - core) * 0.13f);
+    outRgb += kOsdYellowGreen * (halo * 0.09f);
     return outRgb;
 }
 
